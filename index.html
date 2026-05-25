@@ -3,8 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Control de Inventario QR</title>
+    <title>Sistema QR Inventario</title>
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    
     <style>
         body {
             font-family: 'Segoe UI', Arial, sans-serif;
@@ -23,7 +25,25 @@
         h2 { text-align: center; color: #1a1a1a; margin-top: 0; }
         #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 15px; }
         
-        /* Tarjeta de Información cuando RECONOCE el QR */
+        /* Sección de Generación de QR */
+        .zona-generador {
+            text-align: center;
+            background: #e9ecef;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+        #qrcode {
+            display: flex;
+            justify-content: center;
+            margin: 15px 0;
+        }
+        #qrcode img {
+            border: 6px solid white;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        /* Tarjeta de Información (RECONOCER) */
         .card-reconocido {
             display: none;
             background-color: #d1e7dd;
@@ -33,9 +53,8 @@
             border-radius: 8px;
             margin-bottom: 15px;
         }
-        .card-reconocido h3 { margin-top: 0; color: #0f5132; }
         
-        /* Formulario para ASIGNAR información */
+        /* Formulario (ASIGNAR) */
         .form-asignar {
             display: none;
             background-color: #fff3cd;
@@ -45,7 +64,6 @@
             border-radius: 8px;
             margin-bottom: 15px;
         }
-        .form-asignar h3 { margin-top: 0; color: #664d03; }
 
         .form-group { margin-bottom: 12px; }
         label { display: block; margin-bottom: 5px; font-weight: bold; }
@@ -59,27 +77,41 @@
             font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 5px;
         }
         .btn-principal { background-color: #0d6efd; color: white; }
+        .btn-crear { background-color: #198754; color: white; margin-bottom: 15px; }
         .btn-secundario { background-color: #6c757d; color: white; margin-top: 10px; }
+        .btn-print { background-color: #0dcaf0; color: #212529; margin-bottom: 10px; }
         
         .qr-detectado {
             background: #e2e3e5; padding: 8px; text-align: center; 
             font-weight: bold; border-radius: 6px; margin-bottom: 15px;
+        }
+
+        /* Estilos para imprimir SOLO el código QR si se pulsa imprimir */
+        @media print {
+            body * { visibility: hidden; }
+            #qrcode, #qrcode * { visibility: visible; }
+            #qrcode { position: absolute; left: 0; top: 0; }
         }
     </style>
 </head>
 <body>
 
 <div class="container">
-    <h2>Escaner de Planta</h2>
+    <h2>Escaner e Impresión QR</h2>
+    
+    <button class="btn-crear" onclick="generarNuevoQR()">+ Generar Nuevo QR para Artículo</button>
     
     <div id="reader"></div>
 
-    <div id="zonaCodigo" style="display: none;">
-        <div class="qr-detectado">Código QR: <span id="txtCodigo">--</span></div>
+    <div id="pantallaGenerada" class="zona-generador" style="display: none;">
+        <h3>Código Generado: <span id="lblCodigo"></span></h3>
+        <div id="qrcode"></div>
+        <button class="btn-print" onclick="window.print()">🖨️ Imprimir esta Etiqueta</button>
     </div>
 
     <div id="pantallaReconocido" class="card-reconocido">
         <h3>✓ Artículo Reconocido</h3>
+        <p><strong>Código:</strong> <span id="infoCodigo"></span></p>
         <p><strong>Descripción:</strong> <span id="infoDesc"></span></p>
         <p><strong>Ubicación/Responsable:</strong> <span id="infoUbic"></span></p>
         <p style="font-size: 12px; color: #6c757d; margin-bottom: 0;">
@@ -92,38 +124,62 @@
         <h3 id="tituloForm">Asignar Información</h3>
         <div class="form-group">
             <label>Descripción del Artículo:</label>
-            <input type="text" id="inputDesc" placeholder="Ej: Lote de patas de mesa, Taladro...">
+            <input type="text" id="inputDesc" placeholder="Ej: Estructura de armario, Atornillador...">
         </div>
         <div class="form-group">
-            <label>Ubicación o Destino:</label>
-            <input type="text" id="inputUbic" placeholder="Ej: Sección Montaje, Almacén 2...">
+            <label>Ubicación inicial o Destino:</label>
+            <input type="text" id="inputUbic" placeholder="Ej: Almacén componentes, Banco 3...">
         </div>
-        <button class="btn-principal" onclick="guardarInformacion()">Guardar Información</button>
+        <button class="btn-principal" onclick="guardarInformacion()">Guardar y Vincular al QR</button>
     </div>
 
 </div>
 
 <script>
-    // Configurar el escáner
+    // Inicializar lector de cámara
     let scanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: 250 }, false);
     scanner.render(onScanSuccess);
 
     let codigoActual = "";
+    let qrInstancia = null;
 
-    // LÓGICA DE RECONOCIMIENTO AUTOMÁTICO
+    // ACCIÓN: Generar un QR desde cero
+    function generarNuevoQR() {
+        // Creamos un identificador único basado en la fecha y un número aleatorio
+        codigoActual = "MR-" + Date.now().toString().slice(-6); 
+        
+        document.getElementById('lblCodigo').innerText = codigoActual;
+        document.getElementById('pantallaGenerada').style.display = 'block';
+        
+        // Limpiar QR anterior si lo hubiera
+        document.getElementById('qrcode').innerHTML = "";
+        
+        // Generar el nuevo código QR visualmente
+        qrInstancia = new QRCode(document.getElementById("qrcode"), {
+            text: codigoActual,
+            width: 128,
+            height: 128
+        });
+
+        // Abrir directamente el formulario para que le asignen datos
+        mostrarPantallaAsignar();
+    }
+
+    // ACCIÓN: Escanear con la cámara un QR existente
     function onScanSuccess(decodedText) {
         codigoActual = decodedText;
-        document.getElementById('txtCodigo').innerText = codigoActual;
-        document.getElementById('zonaCodigo').style.display = 'block';
+        
+        // Ocultamos la zona de generación porque estamos leyendo uno viejo
+        document.getElementById('pantallaGenerada').style.display = 'none';
 
-        // Buscar en la base de datos local (localStorage)
         let bd = JSON.parse(localStorage.getItem('inventarioQR')) || {};
 
         if (bd[codigoActual]) {
-            // ¡RECONOCIDO! Mostramos la ficha del artículo
+            // RECONOCE EL QR
             mostrarPantallaReconocido(bd[codigoActual]);
         } else {
-            // NO RECONOCIDO (Código Nuevo). Mostramos el formulario de asignación
+            // QR ESCANEADO PERO NO TIENE INFO (O es un QR externo)
+            document.getElementById('lblCodigo').innerText = codigoActual;
             mostrarPantallaAsignar();
         }
     }
@@ -132,6 +188,7 @@
         document.getElementById('pantallaAsignar').style.display = 'none';
         document.getElementById('pantallaReconocido').style.display = 'block';
         
+        document.getElementById('infoCodigo').innerText = codigoActual;
         document.getElementById('infoDesc').innerText = datos.descripcion;
         document.getElementById('infoUbic').innerText = datos.ubicacion;
         document.getElementById('infoFecha').innerText = datos.fecha;
@@ -140,27 +197,25 @@
     function mostrarPantallaAsignar() {
         document.getElementById('pantallaReconocido').style.display = 'none';
         document.getElementById('pantallaAsignar').style.display = 'block';
-        document.getElementById('tituloForm').innerText = "Asignar Nueva Información";
+        document.getElementById('tituloForm').innerText = "Asignar Información al código " + codigoActual;
         
-        // Limpiar campos para la nueva asignación
         document.getElementById('inputDesc').value = "";
         document.getElementById('inputUbic').value = "";
     }
 
-    // Guardar o actualizar la información asignada al QR
+    // Guardar los datos en la memoria local
     function guardarInformacion() {
         let desc = document.getElementById('inputDesc').value;
         let ubic = document.getElementById('inputUbic').value;
 
         if (!desc || !ubic) {
-            alert("Por favor, rellena ambos campos antes de guardar.");
+            alert("Por favor, rellena los campos para poder identificar el artículo.");
             return;
         }
 
         let bd = JSON.parse(localStorage.getItem('inventarioQR')) || {};
         let fechaActual = new Date().toLocaleString('es-ES');
 
-        // Guardamos la información vinculada a la "llave" del código QR
         bd[codigoActual] = {
             descripcion: desc,
             ubicacion: ubic,
@@ -168,20 +223,19 @@
         };
 
         localStorage.setItem('inventarioQR', JSON.stringify(bd));
-        alert("Información asignada correctamente al código " + codigoActual);
+        alert("Artículo guardado y vinculado con éxito.");
 
-        // Volver a mostrar el modo reconocimiento con los nuevos datos guardados
+        // Mostrar cómo queda reconocido
         mostrarPantallaReconocido(bd[codigoActual]);
     }
 
-    // Permitir modificar un artículo que ya ha sido reconocido
     function habilitarEdicion() {
         let bd = JSON.parse(localStorage.getItem('inventarioQR')) || {};
         let datos = bd[codigoActual];
 
         document.getElementById('pantallaReconocido').style.display = 'none';
         document.getElementById('pantallaAsignar').style.display = 'block';
-        document.getElementById('tituloForm').innerText = "Actualizar Información / Traslado";
+        document.getElementById('tituloForm').innerText = "Modificar Artículo " + codigoActual;
 
         document.getElementById('inputDesc').value = datos.descripcion;
         document.getElementById('inputUbic').value = datos.ubicacion;
